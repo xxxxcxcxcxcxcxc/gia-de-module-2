@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Read-only exam checks. Run on ISP with Python 3.8+."""
-import argparse, getpass, ipaddress, json, os, re, shlex, shutil, subprocess, sys
+import argparse, tempfile, ipaddress, json, os, re, shlex, shutil, subprocess, sys
 from pathlib import Path
 from base64 import b64encode
 from collections import Counter
@@ -18,6 +18,47 @@ def config(path):
     if type(c['jump']) is not bool: raise ValueError('jump')
     return c
 
+NODES=('hq_srv','br_srv','hq_cli','br_cli','hq_rtr','br_rtr','web')
+
+def passwords(path):
+    if path.stat().st_mode & 0o077:
+        raise ValueError('Ограничь доступ: chmod 600 '+str(path))
+    data=json.loads(path.read_text(encoding='utf8'))
+    if not isinstance(data,dict): raise ValueError('Нужен JSON-объект')
+    for key in NODES:
+        value=data.get(key)
+        if not isinstance(value,str) or not value or any(ch in value for ch in ('\r','\n','\x00')):
+            raise ValueError('Заполни пароль для '+key)
+    return data
+
+def ssh_options(node, via=None):
+    base=['ssh','-o','ConnectTimeout=6','-o','NumberOfPasswordPrompts=1',
+          '-o','StrictHostKeyChecking=accept-new','-o','PreferredAuthentications=password',
+          '-o','PasswordAuthentication=yes','-o','ControlMaster=no','-o','ControlPath=none']
+    opts=['env','EXAM_NODE='+node]+base
+    if via:
+        jump,port,target=via
+        proxy=['env','EXAM_NODE='+jump]+base+['-p',str(port),'-W','%h:%p',target]
+        opts+=['-o','ProxyCommand='+shlex.join(proxy)]
+    return opts
+
+def prepare_ssh(directory,path):
+    # Both ssh processes get the path and an independent node name, never a password.
+    helper=Path(directory)/'askpass'
+    helper.write_text('#!/bin/sh\nexec '+shlex.join([sys.executable,str(Path(__file__).resolve()),'--askpass'])+' "$@"\n')
+    helper.chmod(0o700)
+    os.environ.update(SSH_ASKPASS=str(helper),SSH_ASKPASS_REQUIRE='force',
+                      DISPLAY='exam:0',EXAM_FILE=str(path.resolve()))
+
+def askpass():
+    if len(sys.argv)!=3 or not sys.argv[2].lower().rstrip().endswith('password:'):return 1
+    try:
+        key=os.environ['EXAM_NODE']
+        if key not in NODES[:-1]:return 1
+        print(passwords(Path(os.environ['EXAM_FILE']))[key])
+    except (OSError,ValueError,KeyError):return 1
+    return 0
+
 counts=Counter()
 def report(status,n,msg):
     counts[status]+=1
@@ -26,7 +67,8 @@ def report(status,n,msg):
 def run(cmd,stdin=None,timeout=12):
     try:
         p=subprocess.run(cmd,input=stdin,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
-                         encoding='utf8',errors='replace',timeout=timeout)
+                         encoding='utf8',errors='replace',timeout=timeout, start_new_session=True,
+                         stdin=subprocess.DEVNULL if stdin is None else None)
         return p.returncode,p.stdout,p.stderr
     except (OSError,subprocess.TimeoutExpired) as e:
         return 125,'',str(e)[:160]
@@ -58,17 +100,25 @@ def remote(target,checks,opts,admin):
         report(status,n,target+' · '+title)
     if rc:print('  SSH / sudo:',err.strip()[-220:] or 'нет ответа')
 
-def main():
+def main(directory):
     p=argparse.ArgumentParser(description='Проверка модуля 2 на ISP')
     p.add_argument('--config',default=Path(__file__).with_name('stand.json'))
-    p.add_argument('--full',action='store_true',help='SSH к серверам, клиентам и EcoRouter')
-    p.add_argument('--interactive',action='store_true',help='разрешить интерактивный SSH и запрос пароля WEB')
+    p.add_argument('--full',action='store_true',help=argparse.SUPPRESS)
+    p.add_argument('--quick',action='store_true',help='только ISP и HTTP')
+    p.add_argument('--passwords',type=Path,help='путь к passwords.json')
+    p.add_argument('--interactive',action='store_true',help=argparse.SUPPRESS)
     p.add_argument('--check-config',action='store_true',help='только проверить файл адресов')
     a=p.parse_args()
     try:c=config(a.config)
     except (OSError,ValueError,TypeError,KeyError,AssertionError) as e:
         print('Ошибка stand.json:',e);return 2
-    if a.check_config: print('Формат stand.json корректен');return 0
+    path=a.passwords or Path(a.config).with_name('passwords.json')
+    try:secrets=passwords(path)
+    except (OSError,ValueError) as e:
+        print('Ошибка файла паролей:',e);return 2
+    if a.check_config: print('Адреса и пароли заполнены, формат корректен');return 0
+    a.full=not a.quick
+    if a.full:prepare_ssh(directory,path)
     for cmd in ['curl','ssh'] if a.full else ['curl']:
         if not shutil.which(cmd):print('Нет команды',cmd);return 2
     for n,title,cmd in [(4,'ISP · chronyd активен','systemctl is-active --quiet chronyd'),
@@ -86,16 +136,8 @@ def main():
              host+':80:'+c[side+'_isp'],secret)
     proxy('docker','br',200)
     proxy('web','hq',401)
-    if a.interactive and sys.stdin.isatty():
-        pw=getpass.getpass('Пароль WEB для проверки сайта (Enter — пропуск): ')
-        if pw:proxy('web','hq',200,pw)
-        else:report('SKIP',10,'вход WEB')
-    else:report('SKIP',10,'вход WEB · нужен --interactive')
-    if not a.full:
-        report('SKIP','1–8,11','внутренние проверки и SSH · нужен --full')
-    else:
-        ssh=['ssh','-o','ConnectTimeout=6','-o','NumberOfPasswordPrompts=1',
-             '-o','BatchMode='+('no' if a.interactive else 'yes')]
+    proxy('web','hq',200,secrets['web'])
+    if a.full:
         for side in ('hq','br'):
             router=c[side+'_rtr']
             srv=c['server_user']+'@'+router
@@ -119,11 +161,10 @@ def main():
                  (6,'test может открыть testdb',"""docker exec db sh -c 'MYSQL_PWD="$MARIADB_PASSWORD" mariadb -u test testdb -e "SELECT 1"'""")]
                 for g in ('hq','br'):
                     checks.append((1,'группа '+g+' и 5 участников',f'''members=$(samba-tool group listmembers {g}) && for i in 1 2 3 4 5; do echo "$members" | grep -Fxi "{g}user$i" || exit 1; done'''))
-            remote(srv,checks,ssh+['-p',str(c['ssh_port'])],True)
+            remote(srv,checks,ssh_options(side+'_srv')+['-p',str(c['ssh_port'])],True)
             cli=c['client_user']+'@'+c[side+'_cli']
-            opts=ssh[:]
-            if c['jump']:
-                opts+=['-o','ProxyCommand='+shlex.join(ssh+['-p',str(c['ssh_port']),'-W','%h:%p',srv])]
+            via=(side+'_srv',c['ssh_port'],srv) if c['jump'] else None
+            opts=ssh_options(side+'_cli',via)
             cc=[timecheck,(1,'доменный пользователь виден','id '+side+'user1 || id '+side+'user1@au-team.irpo'),
                 (3,'монтирование NFS с HQ-SRV','findmnt -rn -M /mnt/nfs -o SOURCE,FSTYPE,OPTIONS | grep -F "'+c['hq_srv']+':/raid/nfs nfs" | grep -w rw'),
                 (3,'автомонтирование NFS','findmnt --fstab -M /mnt/nfs')]
@@ -132,10 +173,13 @@ def main():
                 for site,key in [('web','hq_isp'),('docker','br_isp')]:
                     cc.append((9,'разрешение '+c[site],f"getent ahostsv4 {c[site]} | awk '{{print $1}}' | grep -Fx {c[key]}"))
             remote(cli,cc,opts,False)
-            rc,o,e=run(ssh+[c['router_user']+'@'+router,'show ntp status'],timeout=35)
+            rc,o,e=run(ssh_options(side+'_rtr')+[c['router_user']+'@'+router,'show ntp status'],timeout=35)
             print(side.upper()+'-RTR:',(o or e).strip()[:420])
             report('MANUAL' if not rc and o.strip() else 'SKIP',4,'сверь синхронизацию EcoRouter и источник '+isp)
     print('Вручную: доменный вход, sudo, права экспорта и запись NFS, форма сайта, запуск браузера, отчёт.')
     print('Итог:',dict(counts))
     return 1 if counts['FAIL'] else 2 if counts['SKIP'] else 0
-if __name__=='__main__':sys.exit(main())
+if __name__=='__main__':
+    if sys.argv[1:2]==['--askpass']:sys.exit(askpass())
+    with tempfile.TemporaryDirectory(prefix='exam-ssh-') as tmp:
+        sys.exit(main(tmp))
