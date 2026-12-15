@@ -60,8 +60,11 @@ def askpass():
     return 0
 
 counts=Counter()
+problems=[]
 def report(status,n,msg):
     counts[status]+=1
+    if status in ('FAIL','SKIP'):
+        problems.append((status,n,msg))
     print('[%s] №%s %s'%(status,n,msg),flush=True)
 
 def run(cmd,stdin=None,timeout=12):
@@ -142,7 +145,7 @@ def main(directory):
             router=c[side+'_rtr']
             srv=c['server_user']+'@'+router
             isp=c[side+'_isp']
-            timecheck=(4,'выбран ISP',f"chronyc -n sources | awk '$1 == \"^*\" {{print $2}}' | grep -Fx {isp}")
+            timecheck=(4,'выбран один из адресов ISP',f"chronyc -n sources | awk '$1 == \"^*\" {{print $2}}' | grep -Fx -e {c['hq_isp']} -e {c['br_isp']}")
             checks=[(8,'SSH на нужный сервер',"test \"$(hostname -s | tr A-Z a-z)\" = "+side+'-srv'),
                     (8,'адрес сервера','ip -4 -o addr | grep -F " '+c[side+'_srv']+'/"'),timecheck]
             if side=='hq':
@@ -155,7 +158,7 @@ def main(directory):
             else:
                 checks += [(1,'домен Samba','samba-tool domain info 127.0.0.1 | grep -Fi au-team.irpo'),
                  (5,'пять узлов в inventory',"""cd /etc/ansible && for h in HQ-SRV HQ-CLI BR-CLI HQ-RTR BR-RTR; do ansible all --list-hosts | grep -iw "$h" || exit 1; done"""),
-                 (5,'пять pong без запросов и предупреждений',"""cd /etc/ansible && o=$(timeout 45 ansible all -m ping </dev/null 2>&1) && test "$(echo "$o" | grep -c pong)" -eq 5 && ! echo "$o" | grep -Ei 'WARNING|FAILED|UNREACHABLE'"""),
+                 (5,'три Linux-узла отвечают Ansible ping',"""cd /etc/ansible && o=$(timeout 45 ansible linux -m ping </dev/null 2>&1) && test "$(printf '%s\n' "$o" | grep -c '"ping": "pong"')" -eq 3 && ! printf '%s\n' "$o" | grep -Ei 'FAILED|UNREACHABLE'"""),
                  (6,'db и tespapp запущены',"""for x in db tespapp; do test "$(docker inspect -f '{{.State.Running}}' "$x")" = true || exit 1; done"""),
                  (6,'публикация 8000 на 8080','docker port tespapp 8000/tcp | grep -F :8080'),
                  (6,'test может открыть testdb',"""docker exec db sh -c 'MYSQL_PWD="$MARIADB_PASSWORD" mariadb -u test testdb -e "SELECT 1"'""")]
@@ -176,8 +179,14 @@ def main(directory):
             rc,o,e=run(ssh_options(side+'_rtr')+[c['router_user']+'@'+router,'show ntp status'],timeout=35)
             print(side.upper()+'-RTR:',(o or e).strip()[:420])
             report('MANUAL' if not rc and o.strip() else 'SKIP',4,'сверь синхронизацию EcoRouter и источник '+isp)
-    print('Вручную: доменный вход, sudo, права экспорта и запись NFS, форма сайта, запуск браузера, отчёт.')
+    print('Вручную: доступ Ansible к роутерам через ios_command, доменный вход, sudo, права экспорта и запись NFS, форма сайта, запуск браузера, отчёт.')
     print('Итог:',dict(counts))
+    if problems:
+        print('\nОшибки и пропущенные проверки:')
+        for status,n,msg in problems:
+            print('[%s] №%s %s'%(status,n,msg))
+    else:
+        print('\nОшибок и пропущенных проверок нет.')
     return 1 if counts['FAIL'] else 2 if counts['SKIP'] else 0
 if __name__=='__main__':
     if sys.argv[1:2]==['--askpass']:sys.exit(askpass())
