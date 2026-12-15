@@ -1,0 +1,10 @@
+{
+  "hq_isp":"172.16.1.1", "br_isp":"172.16.2.1",
+  "hq_rtr":"172.16.1.2", "br_rtr":"172.16.2.2",
+  "hq_srv":"10.10.100.2", "br_srv":"10.20.20.2",
+  "hq_cli":"10.10.200.2", "br_cli":"10.20.30.2",
+  "web":"web.au-team.irpo", "docker":"docker.au-team.irpo",
+  "server_user":"sshuser", "client_user":"user", "router_user":"net_admin",
+  "ssh_port":2026, "http_port":8080, "jump":true,
+  "hq_marker":"База данных сотрудников", "br_marker":"Все студенты"
+}
