@@ -1,10 +1,37 @@
 # Модуль 2. Сетевое администрирование
 
-Практикум ГИА ДЭ ПУ • 09.02.06 • Версия 1.1
+Практикум ГИА ДЭ ПУ • 09.02.06 • Альт Linux и EcoRouter • Модуль 2
 
-Задания идут по порядку. Внутри каждого шага указана машина. Если работаешь за одной консолью, используй указатель ниже. Номера заданий взяты из образца ГИА, команды адаптированы под Альт и EcoRouter из методички 2027 года.
+[Проверка по машинам](CHECKLIST.md) · [Найти ошибку](#step-13) · [Скрипт ISP](check-isp.py) · [Адреса](stand.json)
 
-[Скрипт проверки](check-isp.py) · [Адреса стенда](stand.json) · [PDF](Module-2.pdf) · [Word](Module-2.docx)
+Для первой настройки иди по заданиям 1–11. Если стенд уже работает, начни с [короткой проверки](CHECKLIST.md). Команды и имена соответствуют образцу ГИА ДЭ ПУ и учебному стенду. IP и имена интерфейсов сверь со своими ВМ.
+
+**Частые ситуации**
+
+- [Домен не видит пользователя](#fix-ad) · [Ошибка DNS после перезагрузки](#fix-dns)
+- [Как подставить UUID без переписывания](#uuid) · [NFS выдаёт `Stale file handle`](#fix-stale)
+- [Все пять `pong` с предупреждениями](#fix-python) · [Время берётся с другого адреса](#fix-time)
+- [Контейнер перезапускается](#fix-docker-db) · [Сайт открылся с ошибкой базы](#fix-db) · [Прокси отвечает 502](#fix-proxy)
+
+Актуальная инструкция находится на этой странице. [PDF](Module-2.pdf) и [Word](Module-2.docx) сохраняют исходную редакцию 1.0.
+
+## Справочник команд по материалам
+
+|Раздел|Что в нём разобрано|
+|---|---|
+|[Модуль 1. Сеть и адресация](NETWORK.md)|Linux, EcoRouter, IP-адреса, маршрутизация и проверка сети|
+|[Модуль 2. Задания 1–5](COMMANDS.md)|Как читать команды, Samba, графический ЦУС, RAID, NFS, время, Ansible|
+|[Модуль 2. Задания 6–11](SERVICES.md)|Docker, базы данных, Apache, NAT, Nginx и браузер|
+|[Варианты экзамена и модуль 3](VARIANTS.md)|Чем отличаются материалы и какие команды относятся к следующим заданиям|
+
+**Автомонтирование без ручного набора** — [RAID на HQ-SRV](#uuid) и [NFS на двух клиентах](#auto-nfs).
+
+### По каким файлам учиться
+
+- **«Образец задания для ГИА ДЭ ПУ»** задаёт требования, имена, номера заданий и состав отчёта. Если примеры расходятся, для этого стенда ориентируйся на образец.
+- **«Настройка ip адресов ДЭ»** и **«МЕТОДИЧКА_примерная на 2027год»** дают схему, команды и примеры экранов. Для [сети](NETWORK.md#map) сопоставь интерфейсы по их назначению.
+- **«Разбор ДЭ 2 МОДУЛЬ»** и **«Разбор ДЭ 2 МОДУЛЬ (1)»** совпадают. Команды разобраны один раз в разделах [1–5](COMMANDS.md) и [6–11](SERVICES.md).
+- **Demo_Exam_090206-1-2026_SysNet_Admin** содержит другие варианты. См. [команды для сети из PDF](NETWORK.md#pdf-net) и [различия с образцом](VARIANTS.md). Повторяющиеся команды объединены, а опасные операции разобраны отдельно.
 
 ## Содержание
 
@@ -22,6 +49,8 @@
 - [Проверка с ISP](#step-12)
 - [Частые ошибки и решения](#step-13)
 
+<a name="map"></a>
+
 ## Карта адресов и указатель по машинам
 
 |Машина|IP на учебном стенде|Задания|
@@ -32,7 +61,9 @@
 |HQ-SRV|10.10.100.2/27|2–5, 7, 8|
 |BR-SRV|10.20.20.2 • маску сверить|1, 4–6, 8|
 |HQ-CLI|10.10.200.2/28 • DHCP|1, 3–5, 7, 9–11|
-|BR-CLI|10.20.30.2 • маску сверить|1, 3–6, 9|
+|BR-CLI|10.20.30.2/28 • ens3 на стенде|1, 3–6, 9|
+
+В образце модуль 2 использует отдельный преднастроенный стенд. На BR-CLI этого стенда подтверждена маска `/28`. В модуле 1 для сети BR-CLI предусмотрено до восьми адресов, например `10.20.30.0/29`. Всегда бери сеть из своего варианта. [Адресация модуля 1](NETWORK.md).
 
 ## Перед началом
 
@@ -65,7 +96,7 @@ samba-tool user list
 
 ### Только на чистом BR-SRV
 
-Проверь, что hostname -f возвращает br-srv.au-team.irpo. Вариант ниже использует Alterator из методички. Если команды alteratorctl в образе нет, используй альтернативу на следующей странице. Выбери только один способ.
+Проверь, что hostname -f возвращает br-srv.au-team.irpo. Этот вариант из методички 2027 выполняется в **терминале BR-SRV** через утилиту `alteratorctl`. [Графический ЦУС на клиентах](#gui-ad) понадобится после запуска контроллера. Если команды `alteratorctl` в образе нет, используй вариант с `samba-tool` ниже. Выбери только один способ.
 
 ```bash
 apt-get update
@@ -80,6 +111,23 @@ alteratorctl services start service-samba-ad
 ```
 
 Укажи на самом контроллере DNS 127.0.0.1 через настройки сети. Внешний пересыльщик 77.88.8.8 замени доступным DNS, если стенд изолирован.
+
+### BR-SRV • 10.20.20.2 • альтернативная установка
+
+Если на чистом сервере нет утилиты `alteratorctl`, используй пакет `task-samba-dc`. Проверь конфликты с bind, smb, nmb, krb5kdc и slapd. На рабочем контроллере этот блок пропусти. Не удаляй каталоги Samba.
+
+```bash
+apt-get install -y task-samba-dc
+samba-tool domain provision --interactive
+```
+
+Для Realm введи AU-TEAM.IRPO, для Domain — AU-TEAM, роль dc, DNS SAMBA_INTERNAL. Задай доступный пересыльщик и пароль Administrator. Сохрани старый krb5.conf, если он есть, перед копированием.
+
+```bash
+cp -a /etc/krb5.conf /root/krb5.conf.before-ad
+cp /var/lib/samba/private/krb5.conf /etc/krb5.conf
+systemctl enable --now samba
+```
 
 ### Обе группы и десять пользователей
 
@@ -99,41 +147,41 @@ done
 
 В каждой группе должны быть пять своих пользователей с номерами от 1 до 5.
 
-### Клиенты домена и права sudo
-
-### BR-SRV • 10.20.20.2 • альтернативная установка
-
-Для чистого Альт без Alterator установи task-samba-dc. Проверь конфликты с bind, smb, nmb, krb5kdc и slapd. На рабочем контроллере этот блок пропусти. Не удаляй каталоги Samba.
-
-```bash
-apt-get install -y task-samba-dc
-samba-tool domain provision --interactive
-```
-
-Для Realm введи AU-TEAM.IRPO, для Domain — AU-TEAM, роль dc, DNS SAMBA_INTERNAL. Задай доступный пересыльщик и пароль Administrator. Сохрани старый krb5.conf, если он есть, перед копированием.
-
-```bash
-cp -a /etc/krb5.conf /root/krb5.conf.before-ad
-cp /var/lib/samba/private/krb5.conf /etc/krb5.conf
-systemctl enable --now samba
-```
-
 ### HQ-CLI • 10.10.200.2 и BR-CLI • 10.20.30.2
 
-Оставь клиентов в своих подсетях. Укажи DNS 10.20.20.2 в активном профиле сети или через DHCP. Если на стенде другой DNS, он должен разрешать записи домена. Проверь DNS и время на каждом клиенте.
+Оставь клиентов в своих подсетях. Укажи DNS 10.20.20.2 в активном профиле сети или через DHCP. Если на стенде другой DNS, он должен разрешать записи домена. Проверь DNS и время на каждом клиенте. Если DNS отвечает `NXDOMAIN`, сначала [сравни два запроса](#fix-dns).
 
 ```bash
 host -t SRV _ldap._tcp.au-team.irpo
 host -t SRV _kerberos._udp.au-team.irpo
-chronyc sources -n
+chronyc -n sources
 apt-get install -y task-auth-ad-sssd
 ```
 
-В ЦУС открой «Пользователи → Аутентификация → Домен Active Directory». Введи au-team.irpo, выбери SSSD, укажи Administrator и пароль контроллера. Примени, перезагрузи. Проверь вход hquser1 на HQ-CLI и bruser1 на BR-CLI.
+<a name="gui-ad"></a>
+
+### HQ-CLI и BR-CLI • ввод в домен через графический ЦУС
+
+На каждой станции открой **Центр управления системой (Alterator)** через меню приложений Альт. Все действия в этом шаге выполняются в окне на рабочем столе.
+
+1. Перейди в **Пользователи → Аутентификация → Домен Active Directory**.
+2. Заполни поля по таблице. Если видишь выбор службы, укажи **SSSD (в единственном домене)**.
+3. Нажми **Применить**. В появившемся диалоге введи `Administrator` и пароль администратора домена, дождись подтверждения.
+4. Перезагрузи станцию. На экране входа выбери «Нет в списке?» или вход другим пользователем. Войди под своей доменной учётной записью из таблицы.
+
+|Поле|HQ-CLI|BR-CLI|
+|---|---|---|
+|Домен|`au-team.irpo`|`au-team.irpo`|
+|Рабочая группа|`AU-TEAM`|`AU-TEAM`|
+|Имя компьютера|`hq-cli`|`br-cli`|
+|Проверочный вход|`hquser1`|`bruser1`|
+|Группа в выводе `id`|`hq`|`br`|
+
+В терминале после входа выполни `id` без аргументов. Если короткое имя не распознаётся, попробуй `bruser1@au-team.irpo` или `hquser1@au-team.irpo`. [Окна ЦУС в руководстве Альт 10.4](https://docs.altlinux.org/ru-RU/domain/10.4/html/alt-domain-p10/alterator-auth.html) · [Что делать при ошибке](#fix-ad).
 
 ### HQ-CLI • ограничение команд
 
-Проверь getent group hq и реальные пути команд через type -P cat grep id. В visudo добавь правило для имени, которое вернул getent. Ниже пример для короткого имени. Если Альт ограничивает запуск sudo группой wheel, проверь действующую политику и отсутствие полного доступа у группы.
+Проверь `getent group hq` и реальные пути команд через `type -P cat grep id`. В visudo добавь правило для имени, которое вернул getent. Ниже пример для короткого имени. Если Альт ограничивает запуск sudo группой wheel, проверь действующую политику и отсутствие полного доступа у группы.
 
 ```text
 %hq ALL=(root) /bin/cat, /bin/grep, /usr/bin/id
@@ -147,7 +195,7 @@ apt-get install -y task-auth-ad-sssd
 
 ### HQ-SRV • 10.10.100.2
 
-> Сначала определи, что уже настроено. На твоём скриншоте vdb и vdc уже входят в md0, а /raid смонтирован. На таком стенде не повторяй создание и форматирование.
+> Сначала определи, что уже настроено. Если `vdb` и `vdc` уже входят в `md0` и `/raid` смонтирован, проверь источник через `findmnt`. [Если источник — сам md0, смотри порядок переноса](#fix-raid).
 
 ```bash
 lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINTS
@@ -164,6 +212,11 @@ findmnt /raid
 ```bash
 apt-get install -y mdadm parted
 wipefs -n /dev/vdb /dev/vdc
+```
+
+Если видны сигнатуры, остановись и проверь назначение дисков. Только на пустых дисках создай массив.
+
+```bash
 mdadm --create /dev/md0 --level=0 --raid-devices=2 \
   /dev/vdb /dev/vdc
 mdadm --detail --scan
@@ -175,23 +228,50 @@ mdadm --detail --scan
 parted -s /dev/md0 mklabel gpt mkpart primary ext4 1MiB 100%
 partprobe /dev/md0
 lsblk -f /dev/md0
+```
+
+Убедись, что под `md0` появился пустой раздел `md0p1`. Форматируй его только при первичной настройке.
+
+```bash
 mkfs.ext4 /dev/md0p1
 mkdir -p /raid
-blkid /dev/md0p1
 ```
 
-Добавь в /etc/fstab одну строку с реальным UUID файловой системы. Если раздел называется иначе, используй имя из lsblk.
+<a name="uuid"></a>
 
-```text
-UUID=ВСТАВЬ_UUID /raid ext4 defaults 0 2
+### HQ-SRV • UUID в fstab без ручного ввода
+
+`blkid` может показать сразу два идентификатора. Для ext4 возьми `UUID` файловой системы. Следующий блок проверяет тип, оставляет копию `fstab` и не добавляет вторую запись для `/raid`.
+
+```bash
+dev=/dev/md0p1
+uuid=$(blkid -s UUID -o value "$dev")
+if [ -n "$uuid" ] && [ "$(blkid -s TYPE -o value "$dev")" = ext4 ]; then
+    line="UUID=$uuid /raid ext4 defaults 0 2"
+    if findmnt --fstab -rn -M /raid; then
+        printf 'Сверь существующую строку с этой:\n%s\n' "$line"
+    else
+        cp -a /etc/fstab "/root/fstab.before-raid-$(date +%s)" &&
+            printf '\n%s\n' "$line" >> /etc/fstab
+    fi
+else
+    echo 'Проверь имя раздела и ext4 через lsblk -f'
+fi
 ```
 
-Сохрани файл и выполни в терминале
+Если уже есть старая строка, сохрани копию `cp -a /etc/fstab /root/fstab.before-edit` и замени только её в `nano /etc/fstab`. Для подстановки без переписывания можно удалить старую строку `/raid` в редакторе и повторить блок выше. Перед монтированием проверь результат.
+
+```bash
+findmnt --verify --verbose
+findmnt --fstab --evaluate -M /raid
+```
+
+Исправь ошибки до перезагрузки. Ожидается одна запись `/dev/md0p1`, `ext4`. Если раздел уже подключён, `mount` можно пропустить.
 
 ```bash
 systemctl daemon-reload
-mount /raid
-findmnt /raid
+mountpoint -q /raid || mount /raid
+findmnt -M /raid -o SOURCE,FSTYPE,TARGET
 ```
 
 Успех — RAID0 из двух дисков, ext4 на разделе, точка /raid. Если уже работающий md0 не содержит раздела, отметь расхождение. Переразметка потребует отдельной копии данных и восстановления.
@@ -211,13 +291,13 @@ chmod 1777 /raid/nfs
 vim /etc/exports
 ```
 
-На BR-CLI посмотри ip -4 route и возьми маршрут непосредственно подключённой сети. Подставь его вместо BR_CIDR, включая маску. Для HQ подтверждена сеть 10.10.200.0/28. Добавь один экспорт без пробела между адресом и скобками.
+Сверь клиентские сети командой `ip -4 route` на обеих станциях. На этом стенде обе маски `/28`. Замени старую строку `/raid/nfs` в `/etc/exports` на одну строку ниже. Между адресом и скобкой пробела нет.
 
 ```text
-/raid/nfs 10.10.200.0/28(rw,sync,root_squash) BR_CIDR(rw,sync,root_squash)
+/raid/nfs 10.10.200.0/28(rw,sync,root_squash,no_subtree_check) 10.20.30.0/28(rw,sync,root_squash,no_subtree_check)
 ```
 
-Не оставляй BR_CIDR в файле. Если задание ограничивает доступ двумя конкретными клиентами, вместо сетей указывают их IP. В данном образце требуются обе клиентские сети.
+Старая сеть `10.10.200.0/25` разрешала лишние адреса. Опция `root_squash` ограничивает права клиентского root. Проверяй запись обычным пользователем. `no_subtree_check` явно задаёт поведение, которое на стенде выбиралось по умолчанию. [Параметры exports](https://man7.org/linux/man-pages/man5/exports.5.html).
 
 ```bash
 systemctl enable --now nfs-server
@@ -227,29 +307,42 @@ exportfs -v
 
 ### HQ-CLI • 10.10.200.2 и BR-CLI • 10.20.30.2
 
-На каждом клиенте установи утилиты и создай точку монтирования.
+<a name="auto-nfs"></a>
+
+### Автоматическая запись NFS в fstab на обеих станциях
+
+Выполни от root на **HQ-CLI и BR-CLI**. Укажи в `share` адрес HQ-SRV своего стенда. У NFS вместо UUID используется адрес сервера и путь экспорта. Блок создаёт каталог, сохраняет копию `fstab` перед добавлением и выводит существующую запись при повторном запуске.
 
 ```bash
 apt-get install -y nfs-utils nfs-clients
 mkdir -p /mnt/nfs
-vim /etc/fstab
+share=10.10.100.2:/raid/nfs
+if findmnt --fstab -rn -M /mnt/nfs; then
+    printf 'Сверь строку выше с этой:\n%s /mnt/nfs nfs defaults,_netdev 0 0\n' "$share"
+else
+    cp -a /etc/fstab "/root/fstab.before-nfs-$(date +%s)" &&
+        printf '\n%s /mnt/nfs nfs defaults,_netdev 0 0\n' "$share" >> /etc/fstab
+fi
 ```
 
-Отдельная строка в /etc/fstab на обеих машинах
+Если существующий адрес или путь отличается, исправь эту строку в `nano /etc/fstab`. Убедись, что вторая строка не добавлена. Ожидается
 
 ```text
 10.10.100.2:/raid/nfs /mnt/nfs nfs defaults,_netdev 0 0
 ```
 
-Сохрани файл и выполни в терминале
+Проверь таблицу и примени её. Убедись, что текущий источник совпадает с `share`, есть `rw` и видны файлы. Уже смонтированная старая папка останется подключённой до [повторного монтирования](#fix-stale).
 
 ```bash
+findmnt --verify --verbose
+findmnt --fstab -M /mnt/nfs
 systemctl daemon-reload
-mount /mnt/nfs
-findmnt /mnt/nfs
+mountpoint -q /mnt/nfs || mount /mnt/nfs
+findmnt -M /mnt/nfs -o SOURCE,FSTYPE,OPTIONS
+ls -la /mnt/nfs
 ```
 
-Под обычным пользователем создай на HQ-CLI файл командой touch /mnt/nfs/from-hq. Проверь его на BR-CLI, затем повтори с from-br в обратном направлении. Удали только свои тестовые файлы. В отчёт внеси путь, подсети, режим rw и результаты проверки.
+Под обычным пользователем создай на HQ-CLI файл командой touch /mnt/nfs/from-hq. Проверь его на BR-CLI, затем повтори с from-br в обратном направлении. Удали только свои тестовые файлы. В отчёт внеси путь, подсети, режим rw и результаты проверки. [Если после замены массива папка недоступна](#fix-stale).
 
 <a name="step-4"></a>
 
@@ -281,19 +374,19 @@ allow 172.16.2.0/28
 systemctl enable --now chronyd
 systemctl restart chronyd
 chronyc tracking
-chronyc sources -n
+chronyc -n sources
 ```
 
 ### Linux-клиенты • оба сервера и обе станции
 
-В /etc/chrony.conf каждого узла замени источники одной строкой своего офиса. На HQ-SRV и HQ-CLI используй первую строку, на BR-SRV и BR-CLI — вторую.
+В образце участник выбирает **вышестоящий сервер для ISP**. Все шесть клиентов должны получать время от ISP. Адреса `172.16.1.1` и `172.16.2.1` принадлежат одному ISP. Для простой настройки выбери в `/etc/chrony.conf` **одну** строку по ближайшему интерфейсу. Первая подходит для HQ-SRV и HQ-CLI, вторая для BR-SRV и BR-CLI. Закомментируй конкурирующие внешние `server` и `pool`.
 
 ```text
 server 172.16.1.1 iburst
 server 172.16.2.1 iburst
 ```
 
-Включи и перезапусти chronyd, как на ISP. Дождись метки ^* у своего ISP в chronyc sources -n. При stratum 5 у ISP подключённый клиент обычно показывает 6 в chronyc tracking.
+Включи и перезапусти chronyd, как на ISP. В `chronyc -n sources` дождись метки `^*` у адреса ISP. При stratum 5 на ISP у клиента в `chronyc tracking` ожидается 6. Если уже указаны оба адреса ISP и выбран один из них, менять работающий профиль ради адреса офиса не требуется. [Что означают ^*, ^+ и ^?](#fix-time).
 
 ### HQ-RTR • 172.16.1.2 и BR-RTR • 172.16.2.2
 
@@ -314,7 +407,7 @@ show ntp status
 
 ### BR-SRV • 10.20.20.2
 
-На твоём стенде Ansible 2.9.27 уже установлен. Для нового стенда установи ansible и sshpass. Проверь версию и каталог конфигурации.
+Пример проверялся с Ansible 2.9.27. Для нового стенда установи ansible и sshpass. Проверь версию и каталог конфигурации.
 
 ```bash
 ansible --version
@@ -330,8 +423,7 @@ vim hosts
 HQ-SRV ansible_host=10.10.100.2 ansible_user=sshuser ansible_port=2026
 HQ-CLI ansible_host=10.10.200.2 ansible_user=user
 BR-CLI ansible_host=10.20.30.2 ansible_user=user
-[linux:vars]
-ansible_python_interpreter=/usr/bin/python3
+
 [routers]
 HQ-RTR ansible_host=172.16.1.2
 BR-RTR ansible_host=172.16.2.2
@@ -339,42 +431,49 @@ BR-RTR ansible_host=172.16.2.2
 ansible_user=net_admin
 ansible_connection=network_cli
 ansible_network_os=ios
+
+[all:vars]
+ansible_python_interpreter=/usr/bin/python3
 ```
 
 Для Ansible 2.9 используй доступные плагины этой версии. В новых установках из методички нужны совместимые ansible.netcommon и cisco.ios. Проверь ansible-doc ios_command. Не обновляй работающий стенд без необходимости.
 
-### Доступ и проверка
+### BR-SRV • проверка адресов и ключей
 
-Один раз зайди по SSH на каждый адрес от того же пользователя BR-SRV, сверь отпечатки. Пример для сервера и проверка списка ниже.
-
-```bash
-ssh -p 2026 sshuser@10.10.100.2
-```
-
-После выхода через exit вернись в /etc/ansible и проверь узлы.
+На BR-SRV используй того же пользователя, под которым будет запускаться Ansible. Скрипт с ISP запускает его от `root`. Сначала проверь пять имён, адреса и ключи этого пользователя.
 
 ```bash
+cd /etc/ansible
+ansible all --list-hosts
 ansible-inventory --host HQ-SRV
-ansible linux -m ping -k
-ansible routers -m ios_command -a "commands='show version'" -k
-ansible all -m ping
+ansible-inventory --host HQ-RTR
+ls -la ~/.ssh
 ```
 
-### BR-SRV • 10.20.20.2 • вход без запроса пароля
-
-Ключ -k запрашивает один пароль для всего запуска. Для итоговой команды без -k настрой доступ по ключам или защищённые переменные отдельно для каждой группы. Не сохраняй реальные пароли в публикуемом inventory.
-
-Для Linux проверь наличие открытого ключа у того пользователя BR-SRV, который запускает Ansible. Если ключа ещё нет, создай его командой ssh-keygen -t ed25519. Не перезаписывай существующий ключ. Для ключа с парольной фразой используй ssh-agent.
+Если пары ключей нет, создай её командой `ssh-keygen -t ed25519`. Существующий закрытый ключ не перезаписывай. Для ключа с парольной фразой требуется доступный в этой сессии `ssh-agent`. Если используешь другой ключ, укажи его открытый файл после `-i` в каждой команде `ssh-copy-id`.
 
 ```bash
 ssh-copy-id -p 2026 sshuser@10.10.100.2
 ssh-copy-id user@10.10.200.2
 ssh-copy-id user@10.20.30.2
+ansible linux -m ping
 ```
 
-Если маршрутизаторы используют общий пароль, можно хранить его через Ansible Vault. В /etc/ansible выполни mkdir -p group_vars, затем ansible-vault create group_vars/routers.yml. В редакторе задай ansible_password со значением пароля net_admin. Запускай с --ask-vault-pass или настрой защищённый источник пароля Vault для автоматической проверки.
+При первом подключении сверь отпечаток ключа хоста по консоли соответствующей ВМ. Вводи пароль той учётной записи, что указана в команде. [Если SSH отказывает или просит пароль повторно](#fix-ssh).
 
-Проверь ansible all -m ping. Цель образца — пять pong без предупреждений. Для network_cli ответ ping сам по себе недостаточен для подтверждения работы CLI. Проверь также show version из предыдущего раздела на обоих устройствах.
+### BR-SRV • что показать при сдаче
+
+```bash
+cd /etc/ansible
+ansible all -m ping
+ansible routers -m ios_command -a "commands='show version'" -k
+```
+
+1. Для №5 в образце нужны **пять ответов `pong` без ошибок и предупреждений**. Проверь каждое имя. Если остались фиолетовые строки, [проверь путь Python](#fix-python).
+2. Вторая команда дополнительно проверяет вход на оба EcoRouter. При `network_cli` модуль может выполняться на управляющей машине. У каждого роутера ищи `SUCCESS` и строку `EcoRouterOS` в `stdout`. [Как Ansible выполняет сетевые модули](https://docs.ansible.com/projects/ansible/2.9/network/getting_started/network_differences.html).
+3. Флаг `-k` запрашивает один SSH-пароль на запуск. Если у роутеров разные пароли, замени `routers` сначала на `HQ-RTR`, затем на `BR-RTR`. Для постоянного хранения учётных данных используй Ansible Vault. [Разбор отказа при входе](#fix-router).
+
+Скрипт v1.1.2 проверяет присутствие имён и `ping` группы `linux`. Успешный запуск скрипта не подтверждает все условия задания №5.
 
 <a name="step-6"></a>
 
@@ -394,6 +493,7 @@ mount -o ro /dev/sr0 /mnt/additional
 
 ```bash
 cd /mnt/additional/docker
+ls -l
 cat readme.txt
 docker load -i site_latest.tar
 docker load -i mariadb_latest.tar
@@ -403,7 +503,7 @@ cd /home/de
 vim compose.yaml
 ```
 
-На стенде загружены site:latest и mariadb:10.11. PostgreSQL для этого варианта не нужен.
+Для этого задания нужны `site:latest` и `mariadb:10.11`. Тег проверяй по `docker images` после импорта, имя архива `mariadb_latest.tar` может сбить с толку. В образце указана MariaDB. [Если ISO не видно или каталога нет](#fix-iso).
 
 ### BR-SRV · Docker Compose
 
@@ -454,13 +554,12 @@ networks:
 Сохрани файл. В терминале из /home/de выполни
 
 ```bash
-docker compose config -q
-docker compose up -d
+docker compose config -q && docker compose up -d
 docker compose ps
-curl -i http://localhost:8080/
+curl -sS http://127.0.0.1:8080/ | grep -F "Все студенты"
 ```
 
-На новом томе сохрани сгенерированный пароль root из логов db в защищённом месте. На BR-CLI открой http://10.20.20.2:8080 и проверь данные. Оба контейнера должны оставаться Up.
+На новом томе сохрани сгенерированный пароль root из логов db в защищённом месте. На BR-CLI открой http://10.20.20.2:8080 и проверь данные. Оба контейнера должны оставаться `Up`. [Если сайт не отвечает, проверь Compose и порт](#fix-docker). [Если в логах 1044 или 1045, проверь БД внутри контейнера](#fix-docker-db).
 
 <a name="step-7"></a>
 
@@ -496,7 +595,9 @@ EXIT;
 cd /mnt/sr0/web
 mariadb -u web -p webdb < dump.sql
 mariadb -u web -p webdb -e 'SELECT COUNT(*) FROM employees'
-cp index.php logo.png /var/www/html/
+cp index.php /var/www/html/
+if [ -f logo.png ]; then cp logo.png /var/www/html/; fi
+if [ -d images ]; then cp -a images /var/www/html/; fi
 vim /var/www/html/index.php
 ```
 
@@ -513,10 +614,13 @@ $dbname = "webdb";
 
 ```bash
 systemctl enable --now httpd2
-curl -sS http://localhost/ | head
+curl -sS http://127.0.0.1/ | grep -F 'База данных сотрудников'
 umask 077
-mariadb-dump -u root --databases webdb > /root/webdb_backup.sql
+backup="/root/webdb-$(date +%Y%m%d-%H%M%S).sql"
+mariadb-dump -u root --databases webdb > "$backup" && test -s "$backup" && ls -lh "$backup"
 ```
+
+Храни проверенную копию отдельно от ВМ. При ошибке `mariadb-dump` файл может быть неполным. [Проверка службы и восстановление после сбоя](#fix-db).
 
 ### HQ-CLI • 10.10.200.2
 
@@ -555,8 +659,8 @@ write memory
 ### ISP • проверка извне
 
 ```bash
-curl -sS http://172.16.1.2:8080/ | head
-curl -sS http://172.16.2.2:8080/ | head
+curl -sS http://172.16.1.2:8080/ | grep -F 'База данных сотрудников'
+curl -sS http://172.16.2.2:8080/ | grep -F 'Все студенты'
 ssh -p 2026 sshuser@172.16.1.2
 ```
 
@@ -605,7 +709,7 @@ server {
 }
 ```
 
-Активируй файл один раз. На этом стенде в /etc/nginx/nginx.conf внутри http понадобилась строка server_names_hash_bucket_size 64; для размещения длинных имён. Если директива уже есть, измени её значение.
+Активируй файл один раз. На этом стенде в `/etc/nginx/nginx.conf` внутри `http { ... }` понадобилась строка `server_names_hash_bucket_size 64;` для размещения длинных имён. Если директива уже есть, измени её значение.
 
 ```bash
 ln -s /etc/nginx/sites-available.d/proxy.conf /etc/nginx/sites-enabled.d/
@@ -617,13 +721,13 @@ nginx -t
 ```bash
 systemctl enable --now nginx
 systemctl reload nginx
-curl -sS -H 'Host: web.au-team.irpo' http://localhost/ | head
-curl -sS -H 'Host: docker.au-team.irpo' http://localhost/ | head
+curl -sS --resolve web.au-team.irpo:80:172.16.1.1 http://web.au-team.irpo/ | grep -F 'База данных сотрудников'
+curl -sS --resolve docker.au-team.irpo:80:172.16.2.1 http://docker.au-team.irpo/ | grep -F 'Все студенты'
 ```
 
 ### HQ-CLI • 10.10.200.2 и при необходимости BR-CLI
 
-Проверь getent hosts для каждого имени. Если разрешение не настроено, добавь две строки в /etc/hosts клиента. Для централизованной настройки используй соответствующие записи A на обслуживающем DNS.
+В таблице 3 модуля 1 расположение имён на интерфейсах ISP обратное. Ниже схема **отдельного стенда модуля 2**, которую ожидает `check-isp.py` v1.1.2. При другом распределении адресов сверяй и конфигурацию, и проверку. Проверь `getent hosts` для каждого имени. Если разрешение не настроено, добавь две строки в /etc/hosts клиента. Для централизованной настройки используй соответствующие записи A на обслуживающем DNS.
 
 ```text
 172.16.1.1 web.au-team.irpo
@@ -647,7 +751,11 @@ getent hosts docker.au-team.irpo
 
 ```bash
 apt-get install -y apache2-htpasswd
-htpasswd -c /etc/nginx/.htpasswd WEB
+if [ -f /etc/nginx/.htpasswd ]; then
+    htpasswd /etc/nginx/.htpasswd WEB
+else
+    htpasswd -c /etc/nginx/.htpasswd WEB
+fi
 ```
 
 Дважды введи P@ssw0rd. Ключ -c создаёт файл заново. Для существующего файла обновляй запись командой htpasswd /etc/nginx/.htpasswd WEB без -c.
@@ -705,7 +813,9 @@ yandex-browser-stable &
 
 ## Проверка с ISP
 
-Скопируй в одну папку на ISP [check-isp.py](check-isp.py), [stand.json](stand.json) и [passwords.example.json](passwords.example.json). Нужны Python 3.8+, OpenSSH с поддержкой accept-new, curl и утилиты стенда. Запускай от root. Инструкция ниже заменяет команды запуска в PDF и Word версии 1.0.
+Для установки из [релиза v1.1.2](https://github.com/xxxxcxcxcxcxcxc/gia-de-module-2/releases/tag/v1.1.2) распакуй `ISP-check-v1.1.2.zip` в отдельный каталог. В нём уже есть `passwords.json` с публичными учебными значениями. При обновлении своего стенда замени только скрипт.
+
+Если берёшь файлы из репозитория, скопируй в одну папку на ISP [check-isp.py](check-isp.py), [stand.json](stand.json) и [passwords.example.json](passwords.example.json). Нужны Python 3.8+, OpenSSH с поддержкой accept-new, curl и утилиты стенда. Запускай от root. Инструкция ниже заменяет команды запуска в PDF и Word версии 1.0.
 
 После прогона скрипт повторяет ошибки и пропущенные проверки. Проверка Ansible выполняет ping для трёх Linux-узлов, предупреждения об интерпретаторе не считаются ошибкой. Доступ Ansible к маршрутизаторам проверь отдельно через `ios_command`. В проверке времени принимается выбранный источник с любым из двух адресов ISP, указанных в stand.json.
 
@@ -722,7 +832,7 @@ python3 check-isp.py
 
 По умолчанию запускается полная проверка без вопросов. Для проверки только ISP и HTTP передай --quick. Путь к другому файлу паролей можно указать через --passwords. Сверь IP до первого запуска. OpenSSH автоматически запоминает новые ключи хостов и отклоняет изменившиеся. Если временный каталог смонтирован с noexec, задай TMPDIR на доступный для запуска приватный каталог.
 
-В stand.json поправь IP всех восьми узлов и порты. Поля hq_marker и br_marker содержат текст, который должен быть на соответствующей странице. Если заголовок приложения другой, подставь узнаваемую строку из его HTML.
+В `stand.json` сверь восемь адресов на семи машинах и оба порта. Поля hq_marker и br_marker содержат текст, который должен быть на соответствующей странице. Если заголовок приложения другой, подставь узнаваемую строку из его HTML.
 
 ### Что происходит при запуске
 
@@ -734,7 +844,7 @@ python3 check-isp.py
 
 ### Как читать итог
 
-OK означает, что конкретная проверка прошла. FAIL означает несоответствие или ошибку команды. SKIP указывает на отсутствие доступа или пропущенный шаг. MANUAL требует оценки вывода. Код 1 — ошибки, 2 — пропуски или неверный конфиг, 0 — автоматические тесты прошли. Итог не заменяет оценку эксперта.
+OK означает, что конкретная проверка прошла. FAIL означает несоответствие или ошибку команды. SKIP указывает на отсутствие доступа или пропущенный шаг. MANUAL требует оценки вывода. Код 1 — ошибки, 2 — пропуски или неверный конфиг, 0 — автоматические тесты прошли. Если есть одновременно `FAIL` и `SKIP`, код будет 1. При `MANUAL` код может быть 0. [Проверки, которые нужно закончить вручную](CHECKLIST.md).
 
 Вручную проверь вход обеих групп, запрет лишних sudo-команд, точные сети экспорта, создание файла NFS, сохранение данных после перезагрузки, запись через сайт, браузер и отчёт.
 
@@ -742,69 +852,462 @@ OK означает, что конкретная проверка прошла. 
 
 ## Частые ошибки и решения
 
-### Домен, диски и время
+Начни с `hostname -s`. На HQ-SRV общая папка находится в `/raid/nfs`, на клиентах в `/mnt/nfs`. У ISP адреса заканчиваются на `.1`, у внешних интерфейсов маршрутизаторов на `.2`.
 
-**Группа hq не найдена.** На HQ-CLI проверь getent group hq, затем getent group hq@au-team.irpo. Проверь DNS SRV, время и systemctl status sssd. Для входа в домен не нужно менять подсеть клиента.
+|Что видишь|Где начать|Куда перейти|
+|---|---|---|
+|`NXDOMAIN`, DNS сбросился|HQ-CLI или BR-CLI|[Сравнить DNS и выбрать профиль](#fix-dns)|
+|`такого пользователя нет`, `sssd inactive`, не работает sudo|клиент, затем BR-SRV|[Домен, SSSD и группы](#fix-ad)|
+|`/raid` работает, проверка №2 красная|HQ-SRV|[Раздел, UUID и перенос данных](#fix-raid)|
+|`access denied by server` или нет записи|HQ-SRV, затем клиент|[Сеть, экспорт и права](#fix-nfs)|
+|`Stale file handle`, после перезапуска нет NFS|клиенты|[Повторное монтирование](#fix-stale)|
+|`^?`, `Reach 0`, другой адрес ISP|клиент, затем ISP|[Источники времени](#fix-time)|
+|`UNREACHABLE`, `Permission denied`, `Host Key checking`|BR-SRV|[SSH и ключи](#fix-ssh)|
+|Пять `pong` и `[WARNING]`|BR-SRV|[Интерпретатор Python](#fix-python)|
+|`Failed to authenticate`, `network os`|BR-SRV|[Вход на EcoRouter](#fix-router)|
+|Нет `dump.sql`, образов или логотипа|HQ-SRV или BR-SRV|[Проверить ISO](#fix-iso)|
+|Ошибки YAML, подсети и `Empty reply`|BR-SRV|[Compose и проброс порта](#fix-docker)|
+|`Restarting`, 1044 или 1045|BR-SRV|[Пользователь test в MariaDB](#fix-docker-db)|
+|`Connection failed`, `ibdata1`, сбой после перезагрузки|HQ-SRV|[Служба MariaDB и копии](#fix-db)|
+|`curl (23)`, `401`, `502`, `getent` молчит|ISP, затем HQ-CLI|[Приложение → NAT → прокси → клиент](#fix-proxy)|
+|Браузер установлен, но окно не появляется|HQ-CLI|[Запуск в графической сессии](#fix-browser)|
+|`SKIP`, `MANUAL`, прежние названия проверок|ISP|[Разбор вывода скрипта](#fix-check)|
 
-**После загрузки нет /mnt/nfs.** Сначала проверь findmnt /raid на HQ-SRV и exportfs -v. Затем проверь сеть BR-CLI, путь в /etc/fstab и mount -av на клиенте. Не создавай массив повторно.
+<a name="fix-dns"></a>
 
-**Chrony не выбирает источник.** В chronyc sources -n ищи ^*. При ^? проверь адрес своего ISP, доступность UDP 123 и allow для адреса, с которого фактически приходит запрос.
+### №1 · Клиент не находит домен
 
-### Ansible
-
-**Connection refused.** Проверь порт 2026 у сервера и 22 у клиентов. На целевой Linux-машине выполни ss -lntp и systemctl status sshd.
-
-**Host Key checking.** Проверь, куда ведёт inventory. В нашем случае было ansible_hosts вместо ansible_host. Сверь отпечаток при обычном входе от того же пользователя. Заглавная -F ищет запись, строчная -f задаёт имя файла ключа.
+На проблемном клиенте сравни обычный запрос и запрос напрямую к BR-SRV.
 
 ```bash
+host -t SRV _ldap._tcp.au-team.irpo
+host -t SRV _ldap._tcp.au-team.irpo 10.20.20.2
+host -t A br-srv.au-team.irpo
+```
+
+- Если только второй запрос показывает `389 br-srv.au-team.irpo.`, запись есть. Исправь DNS клиента. Убедись, что имя контроллера разрешается в достижимый `10.20.20.2`.
+- Если оба возвращают `NXDOMAIN`, на BR-SRV проверь `samba-tool domain info 127.0.0.1` и `host -t SRV _ldap._tcp.au-team.irpo 127.0.0.1`. Сверь имя домена, состояние Samba и зону.
+- При `timed out` проверь маршрут до `10.20.20.2` и доступность DNS на сервере. На BR-SRV посмотри `ss -lntup` и службу, которая занимает порт 53.
+
+**Если NetworkManager управляет сетью**, найди интерфейс маршрута и его активный профиль. На BR-CLI были сразу два подключения, маршрут шёл через `ens3`.
+
+```bash
+ip route get 10.20.20.2
+nmcli -f NAME,DEVICE connection show --active
+nmcli -f GENERAL.DEVICE,IP4.DNS device show
+```
+
+В консоли ВМ подставь свой интерфейс из поля `dev`. Команда берёт имя профиля целиком, включая пробелы. При `--` или пустом имени остановись и проверь, кто управляет интерфейсом.
+
+```bash
+iface=ens3
+profile=$(nmcli -g GENERAL.CONNECTION device show "$iface")
+printf '%s\n' "$profile"
+```
+
+Для найденного профиля выполни от root в той же оболочке. Повторная активация может прервать SSH. Пример для BR-CLI в модуле 2.
+
+```bash
+nmcli connection modify "$profile" ipv4.dns 10.20.20.2 ipv4.dns-search au-team.irpo ipv4.ignore-auto-dns yes
+nmcli connection up "$profile" ifname "$iface"
+host -t SRV _ldap._tcp.au-team.irpo
+host -t SRV _kerberos._udp.au-team.irpo
+```
+
+После перезагрузки повтори оба запроса без явного адреса DNS. Если ошибка вернулась, проверь DNS второго подключения и `/etc/resolv.conf`. NetworkManager может перезаписать ручную правку этого файла. [Справка nmcli](https://networkmanager.dev/docs/api/latest/nmcli.html).
+
+<a name="fix-ad"></a>
+
+### №1 · DNS работает, а id не находит пользователя
+
+На BR-CLI проверь учётную запись в двух форматах. Для HQ-CLI замени `bruser1` на `hquser1`.
+
+```bash
+hostname -f
+chronyc -n sources
+systemctl status sssd --no-pager -l
+id bruser1
+id bruser1@au-team.irpo
+```
+
+Если полное имя даёт UID и группы, используй этот формат для входа. Если оба запроса пусты, на BR-SRV выполни `samba-tool user show bruser1` и `samba-tool group listmembers br`. Наличие `/etc/sssd/sssd.conf` само по себе не подтверждает вступление в домен.
+
+На BR-CLI помог [вход в домен через графический ЦУС](#gui-ad). Если машина уже в домене, сначала посмотри `journalctl -b -u sssd -n 40 --no-pager`, время и DNS. Запуск пустой конфигурации SSSD не присоединяет машину к домену.
+
+**Если не работает sudo на HQ-CLI**, под `hquser1` проверь `id`, `getent group hq`, `getent group hq@au-team.irpo` и `sudo -l`. Под root проверь синтаксис через `visudo -c`. Если `sudo ls /root` разрешена, проверь членство в других привилегированных группах и правила в `/etc/sudoers.d`. [Разбор прав и ролей](COMMANDS.md#sudo).
+
+<a name="fix-raid"></a>
+
+### №2 · Массив собран, но раздел не найден
+
+На **HQ-SRV** сравни текущее подключение и то, что должно подключаться при загрузке.
+
+```bash
+lsblk -f /dev/md0
+findmnt -M /raid -o SOURCE,FSTYPE,TARGET
+findmnt --fstab --evaluate -M /raid
+cat /proc/mdstat
+```
+
+|Результат|Действие|
+|---|---|
+|`md0p1 ext4` смонтирован, в `fstab` старый UUID|[Исправь только запись](#uuid). Форматирование не требуется.|
+|Раздел уже есть, но `findmnt -M /raid` пуст|Проверь `fstab` и выполни `mount /raid`. До подключения не создавай файлы в `/raid/nfs`.|
+|`/dev/md0 ext4` без дочернего раздела|Файловая система занимает весь массив. В образце нужен отдельный раздел. Правка `fstab` не создаст его.|
+|`md0` отсутствует|Проверь `lsblk -f`, `cat /proc/mdstat` и `mdadm --examine --scan`. Не запускай `mdadm --create` поверх существующих участников.|
+
+**Перенос с целого md0 на раздел.** Этот порядок нужен только для случая с ext4 на всём массиве. Останови запись в общую папку. На обоих клиентах выйди из неё командой `cd /` и выполни `umount /mnt/nfs`. На HQ-SRV убедись, что `/raid` действительно смонтирован с `/dev/md0`, а на `/root` достаточно места на другом диске.
+
+```bash
+cd /
+du -sh /raid
+df -h /root /raid
+findmnt -R /raid
+```
+
+Если вложенных подключений нет, в той же консоли HQ-SRV создай архив и сравни его с исходными файлами. Сохрани напечатанный путь.
+
+```bash
+umask 077
+archive="/root/raid-$(date +%Y%m%d-%H%M%S).tar"
+printf '%s\n' "$archive"
+tar --acls --xattrs -cpf "$archive" -C /raid . &&
+    tar --acls --xattrs -df "$archive" -C /raid &&
+    tar -tf "$archive"
+```
+
+> [!WARNING]
+> Новая таблица разделов и форматирование уничтожат прежнюю файловую систему. Если сравнение выявило отличия, архив неполный или отмонтирование завершилось ошибкой, остановись. Для важных данных проверь пробное восстановление на отдельный диск. RAID 0 не обеспечивает резервирование.
+
+На HQ-SRV сохрани копию `/etc/exports`, временно закомментируй только экспорт `/raid/nfs` и выполни `exportfs -ra`. Проверь `exportfs -v`, затем `umount /raid`. При `target is busy` найди открытые файлы через `fuser -vm /raid`. После успешного отключения в [задании №2](#step-2) начни **с команды `parted` на уже собранном md0**. После разметки, создания ext4 на разделе и обновления UUID проверь `findmnt -M /raid`.
+
+В той же оболочке проверь путь архива и восстанови данные только на смонтированный новый раздел. Если консоль менялась, укажи заново `archive` с полным путём к сохранённому файлу.
+
+```bash
+printf '%s\n' "$archive"
+if [ "$(findmnt -rn -M /raid -o SOURCE)" = /dev/md0p1 ] && [ -s "$archive" ]; then
+    tar --acls --xattrs -xpf "$archive" -C /raid &&
+        tar --acls --xattrs -df "$archive" -C /raid &&
+        ls -la /raid/nfs
+else
+    echo 'Проверь /raid и путь к архиву'
+fi
+```
+
+После успешной проверки верни строку экспорта, выполни `exportfs -ra` и `exportfs -v`, подключи папки на обеих станциях. Храни копию до проверки после перезагрузки.
+
+<a name="fix-nfs"></a>
+
+### №3 · Доступ к NFS запрещён или запись не проходит
+
+**HQ-SRV** должен экспортировать `/raid/nfs` из подключённого раздела. На нём выполни `findmnt -M /raid`, `exportfs -v` и `ls -ldn /raid/nfs`. Сверь обе сети с [примером](#step-3). При изменениях примени `exportfs -ra`. Предупреждение `Neither subtree_check nor no_subtree_check` устраняется явным `no_subtree_check` у каждой сети.
+
+**На клиенте** выполни `ip route get 10.10.100.2`. Сверь `src` с экспортом. Если разрешена только сеть HQ, BR-CLI не получит доступ. При `access denied by server` проверь адрес и путь, а при тайм-ауте проверь маршрут и доступность NFSv4 на TCP 2049. Если `mount.nfs` отсутствует, установи клиентские пакеты из [№3](#step-3).
+
+Если ресурс уже смонтирован, проверь от обычного пользователя на каждом клиенте. Блок создаёт уникальный файл и удаляет только его, когда чтение прошло успешно.
+
+```bash
+id
+findmnt -M /mnt/nfs -o SOURCE,FSTYPE,OPTIONS
+ls -ldn /mnt/nfs
+if [ "$(findmnt -rn -M /mnt/nfs -o SOURCE)" = 10.10.100.2:/raid/nfs ]; then
+    probe=$(mktemp /mnt/nfs/check.XXXXXX) &&
+        hostname > "$probe" && cat "$probe" && rm -- "$probe"
+fi
+```
+
+При `Permission denied` проверь `rw` и права самого каталога. Для учебной общей папки из №3 на сервере задан режим `1777`. Не меняй права рекурсивно на всём массиве.
+
+<a name="fix-stale"></a>
+
+### №3 · Stale file handle после замены файловой системы
+
+Сначала на **HQ-SRV** проверь `findmnt -M /raid`, `ls -la /raid/nfs` и `exportfs -v`. После переразметки прежний дескриптор NFS на клиенте может стать недействительным. Восстанови подключение **на том клиенте, где появилась ошибка**.
+
+```bash
+hostname -s
+cd /
+findmnt --fstab -M /mnt/nfs
+findmnt -M /mnt/nfs
+```
+
+Убедись, что это HQ-CLI или BR-CLI и в `fstab` есть [запись NFS](#auto-nfs). Закрой программы, работающие с папкой. Если старое подключение видно, выполни `umount /mnt/nfs`. При занятой точке сначала закрой процессы, которые покажет `fuser -vm /mnt/nfs`. После успешного отключения либо если подключения ещё нет, выполни от root на клиенте
+
+```bash
+mount /mnt/nfs && findmnt -M /mnt/nfs && ls -la /mnt/nfs
+```
+
+Проверь наличие исходных файлов и [запись](#fix-nfs). Если `mount` сообщает `can't find in /etc/fstab`, проверь имя машины. На HQ-SRV монтируется `/raid`, запись про `/mnt/nfs` нужна только клиентам. При сбое после перезагрузки проверь `journalctl -b -u mnt-nfs.mount --no-pager` и наличие `_netdev` в клиентской записи.
+
+<a name="fix-time"></a>
+
+### №4 · Время не синхронизируется
+
+На ISP и Linux-клиенте выполни `chronyc -n sources` и `chronyc tracking`. Флаг `-n` перед командой оставит числовые адреса.
+
+|Что видно|Как действовать|
+|---|---|
+|`^* 172.16.1.1` или `^* 172.16.2.1` на клиенте|Выбран ISP. Адрес другого офиса тоже ведёт на этот же сервер.|
+|`^+`|Источник участвует в расчёте времени. Основной отмечен `^*`.|
+|`^?` сразу после старта|Дай chronyd собрать несколько ответов. Повтори проверку через минуту.|
+|`^?` и `Reach 0` сохраняются|Проверь `systemctl is-active chronyd`, адрес `server`, маршрут и UDP 123. На ISP выполни `chronyc clients` и сверь фактический адрес клиента с `allow`, учитывая NAT.|
+|На клиенте выбраны внешние IP или мосты Docker|Проверь строки `server`, `pool`, `include`, `confdir` и `sourcedir` в `/etc/chrony.conf`. Уточни, откуда добавляются лишние источники. Для проверки оставь один адрес ISP по [№4](#step-4), затем перезапусти `chronyd`.|
+|ISP показывает другой stratum|Проверь его собственный источник. `local stratum 5` задаёт резервный режим. `minstratum 4` в строке `server` задаёт нижнюю границу, поэтому при источнике выше 4 итоговый уровень может оказаться выше 5.|
+
+На каждом EcoRouter выполни `show ntp status` и проверь синхронизацию с ISP. Если проверяющий скрипт печатает только приветствие Camellia, информации о времени в нём нет. [Обозначения chronyc](https://chrony-project.org/doc/4.5/chronyc.html) и [настройка chrony](https://chrony-project.org/doc/latest/chrony.conf.html).
+
+<a name="fix-ssh"></a>
+
+### №5 · Ansible не входит на Linux по SSH
+
+Работай на **BR-SRV** из `/etc/ansible` под тем же пользователем, который запускает проверку. Для HQ-SRV внутри сети нужен `10.10.100.2:2026`. На клиентских ВМ порт `22`.
+
+```bash
+cd /etc/ansible
+whoami
 ansible-inventory --host HQ-SRV
 ssh-keygen -F '[10.10.100.2]:2026'
 ssh -p 2026 sshuser@10.10.100.2
 ```
 
-**Unable to automatically determine host network os.** Проверь [routers:vars], написание ansible_network_os=ios и адреса .2. Убедись, что ansible-inventory --host HQ-RTR показывает все переменные группы.
-
-### Docker Compose
-
-**Additional property exam_net is not allowed.** Выровняй нижние volumes и networks с services по левому краю. Внутренние сети сервисов сохраняют отступы. Допустимое имя ключа — depends_on.
-
-**No configured subnet contains the IP address.** Вместо 172.130.57.10 нужен 172.30.57.10 в сети 172.30.57.0/24. Сверь DB_HOST. Перед повторным запуском выполни docker compose config -q.
-
-**Empty reply from server.** Сверь порты в docker compose ps. На этом образе нужен 8080:8000. После правок примени docker compose up -d. Простой restart не применяет изменённый compose.yaml.
-
-### BR-SRV • приложение перезапускается
-
-**В /home/de проверь docker compose logs --tail=40 app.** Код 1044 указывает на отсутствие доступа к базе, 1045 — на отказ при входе. У нас после правки Compose в старом томе отсутствовал пользователь test. Переменные инициализации применяются при создании базы на пустом томе.
+|Сообщение|Самый короткий путь к исправлению|
+|---|---|
+|`Connection refused` при рабочем ICMP|Проверь IP и порт. На консоли целевой ВМ выполни `systemctl status sshd --no-pager` и `ss -lntp`. Если sshd остановлен, проверь `sshd -t` перед запуском.|
+|`Host Key checking is enabled`|Сверь `ansible_host` и `ansible_port`, войди вручную по тому же адресу и порту. Сравни отпечаток с открытым ключом на сервере, затем подтверди доверие. `ssh-keygen -F` ищет запись, строчная `-f` при генерации задаёт имя файла.|
+|`REMOTE HOST IDENTIFICATION HAS CHANGED`|Сначала убедись, что ВМ действительно пересоздали. Сверь новый отпечаток через консоль. Только после подтверждения замени запись именно этого адреса и порта в `known_hosts`.|
+|`Permission denied (publickey,password)`|Проверь логин и домашний каталог запускающего пользователя. Для проверки паролем запусти отдельно `ansible HQ-SRV -m ping -k` и `ansible 'HQ-CLI:BR-CLI' -m ping -k`, если пароль клиентов общий. После [копирования ключей](#step-5) повтори без `-k`.|
+|Вручную работает, с ISP — `FAIL`|На BR-SRV проверка идёт от root через `sudo -n`. Файл `passwords.json` используется на ISP. Доступ BR-SRV к другим ВМ настраивается отдельно. Проверь команды ниже под root.|
 
 ```bash
-docker compose exec db mariadb -u root -p
+cd /etc/ansible
+ssh -o BatchMode=yes -p 2026 sshuser@10.10.100.2 hostname -s
+ssh -o BatchMode=yes user@10.10.200.2 hostname -s
+ssh -o BatchMode=yes user@10.20.30.2 hostname -s
+ansible linux -m ping
 ```
 
-**Введи первоначальный root-пароль этого тома.** В MariaDB проверь запись. Если её нет, создай пользователя и выдай права только на testdb. Если запись есть, сначала сверь пароль приложения и Host.
+Ожидаются `hq-srv`, `hq-cli`, `br-cli` и три `pong`. Если в одной команде вход не проходит, исправляй доступ только для этой пары пользователя и адреса.
+
+<a name="fix-python"></a>
+
+### №5 · Пять pong, но есть предупреждения про Python
+
+**BR-SRV.** Если предупреждение содержит `discovered Python interpreter at /usr/bin/python3`, проверь путь на трёх Linux-узлах и на самом BR-SRV. Для быстрой пробы укажи его на один запуск.
+
+```bash
+cd /etc/ansible
+command -v python3
+ansible linux -m raw -a 'command -v python3'
+ansible all -m ping -e 'ansible_python_interpreter=/usr/bin/python3'
+```
+
+Если на всех четырёх машинах найден этот путь и предупреждение исчезло, перенеси параметр в `[all:vars]` в [файле hosts](#step-5). Удали дублирующее значение из `[linux:vars]`. Для машины с другим путём задай её собственную переменную в строке узла. Повтори `ansible all -m ping` без `-e`. На этом стенде для `network_cli` важен Python управляющего BR-SRV. Устанавливать Python на EcoRouter не требуется. [Выбор интерпретатора в Ansible 2.9](https://docs.ansible.com/projects/ansible/2.9/reference_appendices/interpreter_discovery.html).
+
+<a name="fix-router"></a>
+
+### №5 · Как проверить SSH на EcoRouter
+
+**BR-SRV.** Сначала проверь переменные одного роутера. При `Unable to automatically determine host network os` сверь написание `[routers:vars]`, `ansible_connection=network_cli`, `ansible_network_os=ios` и `ansible_user=net_admin`. В `ansible_host` должны быть `172.16.1.2` и `172.16.2.2`.
+
+```bash
+ansible-inventory --host HQ-RTR
+ssh net_admin@172.16.1.2
+```
+
+В приглашении `hq-rtr>` выполни `show version` и выйди через `exit`. При `Failed to authenticate` проверь каждый роутер с его собственным паролем.
+
+```bash
+ansible HQ-RTR -m ios_command -a "commands='show version'" -k
+ansible BR-RTR -m ios_command -a "commands='show version'" -k
+```
+
+Если SSH работает, а Ansible отказывает, сверь фактический адрес, имя пользователя и наличие старых переменных пароля в `host_vars` или `group_vars`. Повтори проблемную команду с `-vvv` для диагностики. Ключ `-vvv` только добавляет подробности. Перед передачей вывода скрой секреты.
+
+<a name="fix-iso"></a>
+
+### №6–7 · Нет dump.sql или каталога docker
+
+На **каждой серверной ВМ** проверь `lsblk -o NAME,SIZE,TYPE,MOUNTPOINTS` и `findmnt -t iso9660,udf`. Если диск уже подключён, используй найденную точку. Если привода нет, проверь подключение Additional.iso в параметрах ВМ. Имя устройства после перезапуска может измениться.
+
+```bash
+lsblk -o NAME,SIZE,TYPE,MOUNTPOINTS
+findmnt -t iso9660,udf
+```
+
+Например, для свободного `/dev/sr0` с нужным образом и пустой точкой подключения
+
+```bash
+mkdir -p /mnt/sr0
+mount -o ro /dev/sr0 /mnt/sr0
+ls -l /mnt/sr0/web /mnt/sr0/docker
+```
+
+Для BR-SRV нужны два архива из `docker`. На HQ-SRV ищи `web/index.php` и `web/dump.sql`. Если на образе есть `logo.png`, проверь ссылку на неё в `index.php`. Если есть каталог `images`, сохрани структуру при копировании. Дамп БД оставь вне каталога сайта.
+
+<a name="fix-docker"></a>
+
+### №6 · Ошибка Compose, сети или порта
+
+На **BR-SRV** используй имена сервисов `app` и `db` после `docker compose`. В `docker ps` имена контейнеров должны быть `tespapp` и `db`. Написание `tespapp` взято из образца. В раннем варианте встречалось `testapp`, что приводит к ошибке проверки имени.
+
+```bash
+cd /home/de
+docker images
+docker compose config -q
+docker compose ps -a
+docker compose logs --tail=40 app
+```
+
+|Ошибка|Что изменить в [compose.yaml](#step-6)|
+|---|---|
+|`services.networks Additional property exam_net is not allowed`|Нижние `networks:` и `volumes:` выровняй с `services:` по левому краю. Внутренние секции сервисов оставь с отступом.|
+|`Additional property depend_on`|Ключ называется `depends_on:`. Под ним на следующем уровне должно быть `- db`.|
+|`no configured subnet ... contain the IP address`|IP базы и `DB_HOST` должны совпадать. В `172.30.57.0/24` входит `172.30.57.10`. Лишняя цифра в `172.130.57.10` вывела адрес за пределы сети.|
+|Образ не найден, начинается загрузка из интернета|Сверь имя и тег в `docker images`. В учебном архиве оказался `mariadb:10.11`.|
+|`Empty reply from server` при статусе `Up`|Сверь `docker compose port app 8000`. Для нашего образа нужен `"8080:8000"`. Слева порт BR-SRV, справа порт внутри контейнера.|
+|`port is already allocated`|Проверь `ss -lntp` и `docker ps`. Найди, кто занял 8080. Экзаменационный внешний порт должен остаться 8080.|
+
+После правки выполни `docker compose config -q && docker compose up -d`. Простая перезагрузка контейнера не применит новый YAML.
+
+**Если приложение падает только при первом запуске**, дождись готовности MariaDB. Короткая форма `depends_on` задаёт [порядок запуска](https://docs.docker.com/compose/how-tos/startup-order/). На чистом стенде можно начать с одной БД.
+
+```bash
+cd /home/de
+docker compose up -d db
+docker compose exec db mariadb -u test -p testdb -e 'SELECT 1'
+```
+
+После успешного `SELECT 1` выполни `docker compose up -d app` и проверь `curl -sS http://127.0.0.1:8080/ | grep -F 'Все студенты'`. Если код ошибки 1044 или 1045, переходи к проверке прав и учётной записи.
+
+<a name="fix-docker-db"></a>
+
+### №6 · MariaDB в контейнере, ошибки 1044 и 1045
+
+**BR-SRV, каталог `/home/de`.** Код 1044 означает, что у пользователя нет доступа к выбранной БД. При 1045 сначала сверяй имя, пароль и допустимый хост. В нашей конфигурации прежний том содержал `web` и другую базу. [Переменные инициализации MariaDB](https://mariadb.com/docs/server/server-management/automated-mariadb-deployment-and-administration/docker-and-mariadb/mariadb-server-docker-official-image-environment-variables) не пересоздают учётные записи в заполненном томе.
+
+1. В `compose.yaml` сверь пары `DB_NAME` и `MARIADB_DATABASE` (`testdb`), `DB_USER` и `MARIADB_USER` (`test`), `DB_PASS` и `MARIADB_PASSWORD`. Порт БД внутри сети — `3306`.
+2. Выполни `docker compose exec db mariadb -u root -p`. Нужен первоначальный пароль администратора этого тома. В консоли MariaDB проверь состояние.
 
 ```sql
+SHOW DATABASES;
 SELECT User, Host FROM mysql.user WHERE User='test';
-CREATE DATABASE IF NOT EXISTS testdb;
-CREATE USER IF NOT EXISTS 'test'@'%' IDENTIFIED BY 'P@ssw0rd';
-GRANT ALL PRIVILEGES ON testdb.* TO 'test'@'%';
-EXIT;
 ```
 
-**В Compose сверь DB_USER, DB_NAME и DB_PASS.** Примени изменения, проверь логи и страницу. Не удаляй том ради смены учётных данных.
+3. Если пользователя ещё нет, создай его. Если учётная запись уже есть, пропусти `CREATE USER` и проверь её через `SHOW GRANTS FOR 'test'@'%';`. Для записи с другим `Host` подставь точное значение. В примере `%` используется внутри изолированной сети Compose, порт БД наружу не опубликован.
 
-### HQ-SRV • ошибка подключения к MariaDB
+```sql
+CREATE DATABASE IF NOT EXISTS testdb;
+CREATE USER 'test'@'%' IDENTIFIED BY 'P@ssw0rd';
+GRANT ALL PRIVILEGES ON testdb.* TO 'test'@'%';
+```
 
-Если текст Connection failed вернулся через проброс, проверь базу непосредственно на HQ-SRV. Для Альт на нашем стенде журнал располагался внутри /var/lib/mysql/log.
+4. Если пользователь существует, но нет прав на `testdb`, выполни только нужный `GRANT`. Если подтвердилось несовпадение паролей, согласуй пароль приложения и этой записи через `ALTER USER 'test'@'%' IDENTIFIED BY 'P@ssw0rd';`. Выйди командой `exit`. Не удаляй том с данными для смены пароля.
 
 ```bash
-systemctl status mysqld
-journalctl -u mysqld.service -n 40 --no-pager
-tail -n 30 /var/lib/mysql/log/*
-df -h
+docker compose up -d
+docker compose exec db mariadb -u test -p testdb -e 'SELECT DATABASE(), CURRENT_USER()'
+docker compose ps
+docker compose logs --since=2m --tail=20 app
+curl -sS http://127.0.0.1:8080/ | grep -F 'Все студенты'
 ```
 
-**При ошибке Data structure corruption в ibdata1 останови службу.** Сохрани отдельную копию всего каталога данных и журналов. Не удаляй ibdata1. Проверь наличие исправного дампа и восстанавливай в чистый экземпляр по заданию 7. Дамп ISO не содержит твоих новых записей. После штатного reboot база на нашем стенде запустилась. Причина повреждения не установлена.
+Проверка из контейнера БД полезна для диагностики. Страница приложения подтверждает вход с другого контейнера. Если `testdb` создали заново, отдельно проверь ожидаемые данные. Права на новую базу не переносят таблицы из старой.
 
-### ISP и клиенты • сайт не открывается
+<a name="fix-db"></a>
 
-При server_names_hash_bucket_size: 32 задай 64 в http и проверь nginx -t. При 502 проверь оба адреса .2:8080 с ISP. Если getent hosts молчит, сверь записи на клиенте и написание getent. Код 401 до входа на web ожидаем. После входа проверь регистр WEB и доступность файла паролей для Nginx.
+### №7 · HQ-SRV отдаёт Connection failed или не запускает MariaDB
+
+**HQ-SRV, системная MariaDB.** Если `curl` показал текст PHP `Connection failed: Connection refused`, веб-сервер уже обработал запрос. Проверь БД на HQ-SRV. Сообщение `curl: (7)` при соединении с портом 80 требует сначала проверить Apache и слушающий порт.
+
+```bash
+systemctl is-active httpd2 mysqld
+journalctl -b -u mysqld.service -n 40 --no-pager
+ls -lah /var/lib/mysql/log/
+tail -n 40 /var/lib/mysql/log/*
+df -h /var/lib/mysql
+```
+
+В этом образе служба называется `mysqld.service`, файлы журнала лежат внутри `/var/lib/mysql/log`. Если журнал пуст, проверь имя юнита командой `systemctl status mariadb` и путь к журналу в конфигурации. Не ориентируйся только на `Started`, процесс может сразу завершиться.
+
+- **Служба работает.** Выполни `mariadb -u web -p webdb -e 'SELECT COUNT(*) FROM employees'`. Если есть число, проверь четыре переменные в начале [index.php](#step-7), модуль `mysqli` и журнал Apache. Если таблицы нет, проверь дамп, выбранную БД и результат импорта.
+- **Служба выключена, ошибок повреждения нет.** После устранения причины выполни `systemctl enable --now mysqld` и повтори запрос. Убедись, что `systemctl is-active mysqld` по-прежнему выводит `active`.
+- **В логе `ibdata1`, `Header page consists of zero bytes` или `Data structure corruption`.** Останови службу и сохрани исходное состояние до попыток ремонта. Проверь свободное место и расположение каталога данных. На этом стенде для холодной копии использовалась отдельная папка вне `/var/lib/mysql`.
+
+```bash
+systemctl stop mysqld
+du -sh /var/lib/mysql
+df -h /root
+ls -lh /root/webdb*.sql /mnt/sr0/web/dump.sql
+```
+
+Если места достаточно и служба остановилась, сделай копию с сохранением владельцев. Не удаляй `ibdata1`, файлы журналов или файлы таблиц.
+
+```bash
+umask 077
+backup_dir=$(mktemp -d /root/mysql-copy.XXXXXX) &&
+    cp -a /var/lib/mysql "$backup_dir/" &&
+    du -sh "$backup_dir/mysql"
+```
+
+Копия повреждённого каталога сохраняет исходные файлы. Для восстановления используй проверенный логический дамп и чистый экземпляр MariaDB. Если на стенде есть только исходный `dump.sql` с ISO, [повторная установка по №7](#step-7) вернёт исходные данные без добавленных позже строк. Если новые строки важны, сохрани оригинал и работай с отдельной копией. После восстановления проверь `SELECT COUNT(*)`, добавление записи через сайт и сохранность после штатной перезагрузки. Причина повреждения на этом стенде не установлена.
+
+<a name="fix-proxy"></a>
+
+### №8–10 · Как найти место сбоя от приложения до браузера
+
+Проверяй сверху вниз и остановись на первой строке, где результат отличается. Для HQ ищи «База данных сотрудников», для BR — «Все студенты». Код 200 может прийти и со страницей ошибки.
+
+|Где проверить|Команда|Что проверяет|
+|---|---|---|
+|HQ-SRV|`curl -sS http://127.0.0.1/`|Apache и PHP, порт 80|
+|BR-SRV|`curl -sS http://127.0.0.1:8080/`|Docker, публикация 8080 → 8000|
+|ISP|`curl -sS http://172.16.1.2:8080/`|Проброс HQ-RTR на 10.10.100.2:80|
+|ISP|`curl -sS http://172.16.2.2:8080/`|Проброс BR-RTR на 10.20.20.2:8080|
+|ISP|`nginx -t`|Синтаксис прокси и подключённые файлы|
+|HQ-CLI|`getent hosts web.au-team.irpo` и `getent hosts docker.au-team.irpo`|В этом варианте ожидаются 172.16.1.1 и 172.16.2.1|
+
+**Если приложение локально открывается, а с ISP нет**, проверь привязку службы через `ss -lntp`, с клиента своего офиса открой LAN-адрес сервера. На роутере сверь [внутренний и внешний порты](#step-8). SSH на адрес `.2` с портом 2026 ведёт на сервер, вход `net_admin` на порт 22 ведёт на сам роутер. Проверь `hostname -s` после входа на Linux.
+
+**Если оба проброса работают**, на ISP исключи влияние DNS с помощью `--resolve`. После задания №10 проверь три запроса.
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' --resolve web.au-team.irpo:80:172.16.1.1 http://web.au-team.irpo/
+curl -sS -u WEB --resolve web.au-team.irpo:80:172.16.1.1 http://web.au-team.irpo/ | grep -F 'База данных сотрудников'
+curl -sS --resolve docker.au-team.irpo:80:172.16.2.1 http://docker.au-team.irpo/ | grep -F 'Все студенты'
+```
+
+|Симптом|Решение|
+|---|---|
+|`curl: (23)` после `head`|Если виден HTML, повтори без конвейера или используй `sed -n '1,10p'` вместо `head`. Раннее закрытие канала может прервать запись. Если ошибка осталась, проверь, куда curl пишет данные.|
+|`could not build server_names_hash`|Внутри `http { }` в `/etc/nginx/nginx.conf` на стенде помогло `server_names_hash_bucket_size 64;`. Измени существующую директиву либо добавь одну. Проверь `nginx -t && systemctl reload nginx`.|
+|`502 Bad Gateway`|С ISP проверь соответствующий `.2:8080` из таблицы. Сверь `proxy_pass` и активный конфиг через `nginx -T`, посмотри журнал ошибок Nginx.|
+|`401` на web|До входа это ожидаемый результат. После ввода пароля сверь регистр `WEB` и `auth_basic_user_file`. Обновляй существующий файл через `htpasswd /etc/nginx/.htpasswd WEB` без `-c`.|
+|`401` на docker|Проверь, что авторизация включена только в блоке `web.au-team.irpo` и не наследуется всем сервером.|
+|`getent` ничего не вернул|На HQ-CLI проверь [две записи /etc/hosts](#step-9) или DNS. Команда называется `getent`. Утилита `host` опрашивает DNS и может не увидеть запись из файла.|
+|Открывается страница по умолчанию|Проверь `server_name`, подключение файла из `sites-enabled.d` и адрес в браузере. Вводи полное имя с `http://` без порта 8080. После изменений проверь конфиг и перезагрузи Nginx.|
+
+<a name="fix-browser"></a>
+
+### №11 · Пакет установлен, но браузер не запустился
+
+На HQ-CLI выполни `rpm -q yandex-browser-stable` и `command -v yandex-browser-stable`. Если пакет есть, открой терминал в графической сессии обычного пользователя и запусти `yandex-browser-stable` на переднем плане, чтобы увидеть ошибку. При пустом `DISPLAY` в SSH перейди в сессию рабочего стола ВМ. Проверь оба имени в приватном окне и приложи снимок к отчёту.
+
+<a name="fix-check"></a>
+
+### Проверка с ISP · как отделить ошибку проверки от ошибки стенда
+
+В каталоге скрипта выполни `python3 check-isp.py --check-config`, затем `python3 check-isp.py --quick`. Если проблема только в полном прогоне, проверь SSH, `sudo` и удалённые команды. Сохрани код завершения сразу после полного запуска.
+
+```bash
+python3 check-isp.py
+rc=$?
+printf 'Код завершения %s\n' "$rc"
+```
+
+- **В выводе «пять pong без запросов и предупреждений».** Это старая версия. В [v1.1.2](https://github.com/xxxxcxcxcxcxcxc/gia-de-module-2/releases/tag/v1.1.2) строка называется «три Linux-узла отвечают Ansible ping». При сдаче всё равно выполни [полную проверку №5](#step-5).
+- **Группа `SKIP` по серверу.** Проверь с ISP `ssh -p 2026 sshuser@172.16.1.2` либо `ssh -p 2026 sshuser@172.16.2.2`. На сервере выполни `hostname -s` и `sudo -n id`. Если нужна авторизация sudo, сверь права `sshuser` с модулем 1.
+- **`SKIP` только по клиенту.** При `"jump": true` скрипт проходит через сервер офиса. Проверь на нём SSH к своему клиенту, адрес из `stand.json`, разрешение переадресации и учётную запись `user`. Прямой режим нужен только при доступности клиента с ISP.
+- **`FAIL` по HTTP с кодом 200.** Сверь текст ответа с `hq_marker` или `br_marker`. Если в теле ошибка базы, сначала восстанови приложение.
+- **`MANUAL` по EcoRouter.** Проверь время из консоли каждого маршрутизатора. В конце скрипт повторяет `FAIL` и `SKIP`. Остальные ручные пункты собраны в [листе проверки](CHECKLIST.md).
+
+[Вернуться к заданиям](#step-1) · [Найти другую ошибку](#step-13)
